@@ -5,7 +5,6 @@ import android.util.LongSparseArray;
 
 import androidx.annotation.NonNull;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -30,94 +29,25 @@ public class FlutterScanKitPlugin implements FlutterPlugin, ScanKitAPI.ScanKitAp
     private final LongSparseArray<ScanKitDefaultMode> defaultModeList = new LongSparseArray<>();
     private final LongSparseArray<ScanKitCustomMode> customModeList = new LongSparseArray<>();
 
-    private static boolean isHandlerInstalled = false;
-
-    private static void installUncaughtExceptionHandler() {
-        if (isHandlerInstalled) {
-            return;
-        }
-        final Thread.UncaughtExceptionHandler originalHandler = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
-            @Override
-            public void uncaughtException(@NonNull Thread thread, @NonNull Throwable throwable) {
-                if (isCannotDeliverBroadcastException(throwable)) {
-                    android.util.Log.e("FlutterScanKitPlugin", "Suppressed CannotDeliverBroadcastException to prevent crash", throwable);
-                    reportNonFatalToCrashlytics(throwable);
-                    return;
-                }
-                if (isImageReaderException(throwable)) {
-                    android.util.Log.e("FlutterScanKitPlugin", "Suppressed ImageReader IllegalArgumentException to prevent crash", throwable);
-                    reportNonFatalToCrashlytics(throwable);
-                    return;
-                }
-                if (originalHandler != null) {
-                    originalHandler.uncaughtException(thread, throwable);
-                } else {
-                    ThreadGroup group = thread.getThreadGroup();
-                    if (group != null) {
-                        group.uncaughtException(thread, throwable);
-                    }
-                }
-            }
-        });
-        isHandlerInstalled = true;
-    }
-
-    private static void reportNonFatalToCrashlytics(Throwable throwable) {
-        try {
-            Class<?> crashlyticsClass = Class.forName("com.google.firebase.crashlytics.FirebaseCrashlytics");
-            java.lang.reflect.Method getInstanceMethod = crashlyticsClass.getMethod("getInstance");
-            Object crashlyticsInstance = getInstanceMethod.invoke(null);
-            java.lang.reflect.Method recordExceptionMethod = crashlyticsClass.getMethod("recordException", Throwable.class);
-            recordExceptionMethod.invoke(crashlyticsInstance, throwable);
-            android.util.Log.i("FlutterScanKitPlugin", "Successfully reported non-fatal exception to Firebase Crashlytics");
-        } catch (Exception e) {
-            android.util.Log.d("FlutterScanKitPlugin", "Firebase Crashlytics not available: " + e.getMessage());
-        }
-    }
-
-    private static boolean isCannotDeliverBroadcastException(Throwable throwable) {
-        Throwable cause = throwable;
-        int depth = 0;
-        while (cause != null && depth < 20) {
-            String name = cause.getClass().getName();
-            if (name.contains("CannotDeliverBroadcastException")) {
-                return true;
-            }
-            cause = cause.getCause();
-            depth++;
-        }
-        return false;
-    }
-
-    private static boolean isImageReaderException(Throwable throwable) {
-        Throwable cause = throwable;
-        int depth = 0;
-        while (cause != null && depth < 20) {
-            if (cause instanceof IllegalArgumentException) {
-                String message = cause.getMessage();
-                if (message != null && message.contains("This image was not produced by this ImageReader")) {
-                    return true;
-                }
-            }
-            cause = cause.getCause();
-            depth++;
-        }
-        return false;
-    }
-
     @Override
     public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
-        installUncaughtExceptionHandler();
         ScanKitAPI.ScanKitApi.setup(binding.getBinaryMessenger(), this);
         mPluginBinding = binding;
+        // Registered once per engine. The factory asks for the *current* activity binding at
+        // view-creation time, so views created after activity re-creation get the live activity.
+        binding.getPlatformViewRegistry().registerViewFactory(
+                "ScanKitWidgetType",
+                new ScanKitViewFactory(customModeList, binding.getBinaryMessenger(), () -> mBinding));
     }
 
     @Override
     public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
         ScanKitAPI.ScanKitApi.setup(binding.getBinaryMessenger(), null);
+        disposeAllCustomModes();
+        for (int i = 0; i < defaultModeList.size(); i++) {
+            defaultModeList.valueAt(i).dispose();
+        }
         defaultModeList.clear();
-        customModeList.clear();
         mPluginBinding = null;
     }
 
@@ -125,19 +55,14 @@ public class FlutterScanKitPlugin implements FlutterPlugin, ScanKitAPI.ScanKitAp
     public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
         mBinding = binding;
         mActivity = binding.getActivity();
-        // register platform view
-        if (mPluginBinding != null) {
-            mPluginBinding.getPlatformViewRegistry().registerViewFactory(
-                    "ScanKitWidgetType", new ScanKitViewFactory(
-                            customModeList,
-                            mPluginBinding.getBinaryMessenger(),
-                            binding));
+        for (int i = 0; i < defaultModeList.size(); i++) {
+            defaultModeList.valueAt(i).attach(binding);
         }
     }
 
     @Override
     public void onDetachedFromActivityForConfigChanges() {
-        mActivity = null;
+        detachFromActivity();
     }
 
     @Override
@@ -147,12 +72,33 @@ public class FlutterScanKitPlugin implements FlutterPlugin, ScanKitAPI.ScanKitAp
 
     @Override
     public void onDetachedFromActivity() {
+        detachFromActivity();
+    }
+
+    private void detachFromActivity() {
+        // Custom-mode views are bound to the departing activity's camera and lifecycle.
+        disposeAllCustomModes();
+        // Default modes survive (Dart keeps their ids) but must release the old activity.
+        for (int i = 0; i < defaultModeList.size(); i++) {
+            defaultModeList.valueAt(i).detach();
+        }
+        mBinding = null;
         mActivity = null;
+    }
+
+    private void disposeAllCustomModes() {
+        for (int i = 0; i < customModeList.size(); i++) {
+            customModeList.valueAt(i).dispose();
+        }
+        customModeList.clear();
     }
 
     @NonNull
     @Override
     public Long createDefaultMode() {
+        if (mPluginBinding == null) {
+            throw new ScanKitAPI.FlutterError("102", "createDefaultMode: plugin is not attached to an engine", null);
+        }
         long val = defaultModeId.incrementAndGet();
         defaultModeList.put(
                 val,

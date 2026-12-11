@@ -2,10 +2,9 @@ package xyz.bczl.flutter_scankit;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.os.Build;
-import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.huawei.hms.hmsscankit.ScanUtil;
 import com.huawei.hms.ml.scan.HmsScan;
@@ -17,17 +16,19 @@ import java.util.Map;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.EventChannel;
+import io.flutter.plugin.common.PluginRegistry;
 
 @SuppressWarnings("deprecation")
 public class ScanKitDefaultMode {
-    private final Activity mActivity;
+    private Activity mActivity;
+    private ActivityPluginBinding mBinding;
     private final int id;
     private final EventChannel mResultChannel;
     private EventChannel.EventSink mEvents;
+    private final PluginRegistry.ActivityResultListener resultListener = this::onActivityResult;
 
-    ScanKitDefaultMode(int id, ActivityPluginBinding binding, BinaryMessenger binaryMessenger){
+    ScanKitDefaultMode(int id, @Nullable ActivityPluginBinding binding, BinaryMessenger binaryMessenger){
         this.id = id;
-        this.mActivity = binding.getActivity();
 
         mResultChannel = new EventChannel(binaryMessenger, "xyz.bczl.scankit/result/"+id);
         mResultChannel.setStreamHandler(new EventChannel.StreamHandler() {
@@ -42,30 +43,45 @@ public class ScanKitDefaultMode {
             }
         });
 
-        binding.addActivityResultListener((int requestCode, int resultCode, Intent data) -> {
-            Log.d("ActivityResult", "requestCode=" + requestCode + "  resultCode=" + resultCode);
-            if (requestCode == id){
-                if (resultCode != Activity.RESULT_OK || data == null) {
-                    setResult(null);
-                    return true;
-                }
+        if (binding != null) attach(binding);
+    }
 
-                int errorCode = data.getIntExtra(ScanUtil.RESULT_CODE,ScanUtil.SUCCESS);
-                Log.d("ActivityResult", "errorCode=" + errorCode);
-                if(errorCode == ScanUtil.SUCCESS){
-                    HmsScan obj = data.getParcelableExtra(ScanUtil.RESULT);
-                    if (obj != null) {
-                        setResult(new ScanResult(obj.originalValue, obj.scanType));
-                    } else {
-                        setError("101", "[onActivityResult]: scan_result is null");
-                    }
-                }else {
-                    setError(""+errorCode,"[onActivityResult]:scan error");
-                }
-                return true;
+    /** Binds to the current activity; called again after the activity is re-created. */
+    void attach(@NonNull ActivityPluginBinding binding) {
+        detach();
+        mBinding = binding;
+        mActivity = binding.getActivity();
+        binding.addActivityResultListener(resultListener);
+    }
+
+    /** Releases the activity so it is not leaked across re-creation. */
+    void detach() {
+        if (mBinding != null) {
+            mBinding.removeActivityResultListener(resultListener);
+        }
+        mBinding = null;
+        mActivity = null;
+    }
+
+    private boolean onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != id) return false;
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            setResult(null);
+            return true;
+        }
+
+        int errorCode = data.getIntExtra(ScanUtil.RESULT_CODE, ScanUtil.SUCCESS);
+        if (errorCode == ScanUtil.SUCCESS) {
+            HmsScan obj = data.getParcelableExtra(ScanUtil.RESULT);
+            if (obj != null) {
+                setResult(new ScanResult(obj.originalValue, obj.scanType));
+            } else {
+                setError("101", "[onActivityResult]: scan_result is null");
             }
-            return  false;
-        });
+        } else {
+            setError("" + errorCode, "[onActivityResult]:scan error");
+        }
+        return true;
     }
 
     public int startScan(@NonNull Long type, @NonNull Map<String, Object> options) {
@@ -111,6 +127,7 @@ public class ScanKitDefaultMode {
     }
 
     void dispose(){
+        detach();
 //        mResultChannel.setStreamHandler(null);
     }
 }

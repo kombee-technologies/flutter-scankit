@@ -21,7 +21,6 @@
 
 @implementation FLScanKitView{
     UIView *_view;
-    HmsCustomScanViewController *customScanVC;
 }
 
 -(instancetype)initWithFrame:(CGRect)frame
@@ -46,13 +45,13 @@
     
     HmsScanOptions *options = [[HmsScanOptions alloc] initWithScanFormatType:[scanTypes intValue] Photo:FALSE];
     
-    customScanVC = [[HmsCustomScanViewController alloc] initCustomizedScanWithFormatType:options];
+    HmsCustomScanViewController *customScanVC = [[HmsCustomScanViewController alloc] initCustomizedScanWithFormatType:options];
     customScanVC.customizedScanDelegate = _mode;
     customScanVC.backButtonHidden = true;
     customScanVC.continuouslyScan = continuouslyScan;
     
     NSArray *box = args[@"boundingBox"];
-    if(box){
+    if([box isKindOfClass:[NSArray class]] && box.count >= 4){
         double left = [box[0] doubleValue];
         double top = [box[1] doubleValue];
         double width = [box[2] doubleValue];
@@ -64,6 +63,8 @@
                                           height);
     }
     
+    _mode.scanFormatType = [scanTypes intValue];
+    _mode.scanViewController = customScanVC;
     return customScanVC.view;
 }
 
@@ -71,11 +72,17 @@
     return _view;
 }
 
-//- (void)dealloc {
-//    if(_id != nil){
-//        [_cache removeObjectForKey:_id];
-//    }
-//}
+- (void)dealloc {
+    // Flutter released this platform view; make sure the mode (camera, channel) is torn down
+    // even if Dart never called disposeCustomizedMode.
+    if(_id != nil){
+        FLScanKitCustomMode *mode = _cache[_id];
+        if (mode == _mode) {
+            [_cache removeObjectForKey:_id];
+        }
+    }
+    [_mode dispose];
+}
 
 @end
 

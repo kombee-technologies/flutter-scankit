@@ -1,55 +1,35 @@
 package xyz.bczl.flutter_scankit;
 
-import android.app.Activity;
-import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.Rect;
-import android.os.Bundle;
-import android.provider.MediaStore;
-import android.text.TextUtils;
+import android.content.Context;
 import android.util.LongSparseArray;
 import android.view.View;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.lifecycle.Lifecycle;
-import androidx.lifecycle.LifecycleEventObserver;
-import androidx.lifecycle.LifecycleOwner;
 
-import com.huawei.hms.hmsscankit.OnLightVisibleCallBack;
-import com.huawei.hms.hmsscankit.OnResultCallback;
-import com.huawei.hms.hmsscankit.RemoteView;
-import com.huawei.hms.hmsscankit.ScanUtil;
-import com.huawei.hms.ml.scan.HmsScan;
-import com.huawei.hms.ml.scan.HmsScanAnalyzerOptions;
-
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
-
-import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
-import io.flutter.embedding.engine.plugins.lifecycle.HiddenLifecycleReference;
-import io.flutter.plugin.common.BinaryMessenger;
-import io.flutter.plugin.common.EventChannel;
-import io.flutter.plugin.common.MethodCall;
-import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugin.platform.PlatformView;
 
 public class ScanKitView implements PlatformView {
     private final ScanKitCustomMode mode;
     private final LongSparseArray<ScanKitCustomMode> customModeList;
     private final int viewId;
+    /**
+     * Captured once: the mode can be disposed (Dart dispose, activity detach, ON_DESTROY) while
+     * Flutter still holds this platform view, and getView() must never return null.
+     */
+    private final View view;
 
-    public ScanKitView(int viewId, LongSparseArray<ScanKitCustomMode> customModeList){
+    public ScanKitView(@NonNull Context context, int viewId, LongSparseArray<ScanKitCustomMode> customModeList){
         this.viewId = viewId;
         this.customModeList = customModeList;
         this.mode = customModeList.get(viewId);
+        View modeView = mode != null ? mode.getView() : null;
+        this.view = modeView != null ? modeView : new FrameLayout(context);
     }
 
     @Override
     public View getView() {
-        return mode != null ? mode.getView() : null;
+        return view;
     }
 
     @Override

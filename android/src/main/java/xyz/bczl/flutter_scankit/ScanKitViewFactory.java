@@ -1,13 +1,14 @@
 package xyz.bczl.flutter_scankit;
 
 import android.content.Context;
-import android.graphics.Rect;
 import android.util.Log;
 import android.util.LongSparseArray;
+import android.view.View;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
-import java.util.ArrayList;
 import java.util.Map;
 
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
@@ -17,27 +18,48 @@ import io.flutter.plugin.platform.PlatformView;
 import io.flutter.plugin.platform.PlatformViewFactory;
 
 public class ScanKitViewFactory extends PlatformViewFactory {
+    /** Supplies the activity binding that is current at view-creation time. */
+    interface BindingProvider {
+        @Nullable
+        ActivityPluginBinding getActivityBinding();
+    }
+
     private final BinaryMessenger messenger;
-    private final ActivityPluginBinding binding;
+    private final BindingProvider bindingProvider;
     private final LongSparseArray<ScanKitCustomMode> customModeList;
 
-
-    public ScanKitViewFactory(LongSparseArray<ScanKitCustomMode> customModeList,@NonNull BinaryMessenger messenger,ActivityPluginBinding binding) {
+    public ScanKitViewFactory(LongSparseArray<ScanKitCustomMode> customModeList, @NonNull BinaryMessenger messenger, @NonNull BindingProvider bindingProvider) {
         super(StandardMessageCodec.INSTANCE);
         this.customModeList = customModeList;
         this.messenger = messenger;
-        this.binding = binding;
+        this.bindingProvider = bindingProvider;
     }
 
     @SuppressWarnings("unchecked")
     @Override
-    public PlatformView create(Context context, int viewId, Object args) {
-        if (args instanceof Map) {
-            final Map<String, Object> creationParams = (Map<String, Object>) args;
-            ScanKitCustomMode mode = new ScanKitCustomMode(viewId,messenger,creationParams,binding);
-            customModeList.put(viewId,mode);
-            return new ScanKitView(viewId,customModeList);
+    @NonNull
+    public PlatformView create(@NonNull Context context, int viewId, @Nullable Object args) {
+        if (!(args instanceof Map)) {
+            throw new IllegalArgumentException("ScanKitViewFactory create args error!");
         }
-        throw new RuntimeException("ScanKitViewFactory create args error!");
+        ActivityPluginBinding binding = bindingProvider.getActivityBinding();
+        if (binding == null) {
+            // No activity attached (e.g. mid re-creation): show an empty view instead of crashing.
+            Log.w("ScanKitViewFactory", "No activity attached; ScanKit view " + viewId + " will be empty");
+            final View placeholder = new FrameLayout(context);
+            return new PlatformView() {
+                @Override
+                public View getView() {
+                    return placeholder;
+                }
+
+                @Override
+                public void dispose() {
+                }
+            };
+        }
+        ScanKitCustomMode mode = new ScanKitCustomMode(viewId, messenger, (Map<String, Object>) args, binding);
+        customModeList.put(viewId, mode);
+        return new ScanKitView(context, viewId, customModeList);
     }
 }

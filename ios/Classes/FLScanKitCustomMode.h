@@ -15,6 +15,12 @@ UINavigationControllerDelegate, UIImagePickerControllerDelegate,FlutterStreamHan
 
 @property (nonatomic, strong, nullable) UIView *view;
 
+/// Owned here (not by the platform view) so that -dispose releases the camera.
+@property (nonatomic, strong, nullable) HmsCustomScanViewController *scanViewController;
+
+/// Scan format flags from Dart; also used when decoding a picked photo.
+@property (nonatomic, assign) int scanFormatType;
+
 - (instancetype)initWithMessenger:(NSObject<FlutterBinaryMessenger>*)messenger
                           viewId:(NSNumber*)vId;
 
