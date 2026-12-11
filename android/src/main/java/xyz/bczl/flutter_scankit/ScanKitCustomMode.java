@@ -36,6 +36,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 import io.flutter.embedding.engine.plugins.lifecycle.HiddenLifecycleReference;
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.EventChannel;
+import io.flutter.plugin.common.PluginRegistry;
 
 @SuppressWarnings("deprecation")
 public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallback, OnLightVisibleCallBack {
@@ -51,8 +52,13 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
     private final static int EVENT_SCAN_RESULT = 0;
     private final static int EVENT_LIGHT_VISIBLE = 1;
     private Activity mActivity;
+    private ActivityPluginBinding mActivityBinding;
+    private PluginRegistry.ActivityResultListener activityResultListener;
     private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable resumeRunnable = null;
+    private volatile boolean isDisposed = false;
+    private boolean isStarted = false;
+    private boolean isResumed = false;
 
     @SuppressWarnings("unchecked")
     ScanKitCustomMode(int viewId, BinaryMessenger messenger, @Nullable Map<String, Object> creationParam, ActivityPluginBinding binding) {
@@ -69,11 +75,17 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
             }
         });
 
-        binding.addActivityResultListener((int requestCode, int resultCode, Intent data) -> {
+        mActivityBinding = binding;
+        activityResultListener = (int requestCode, int resultCode, Intent data) -> {
+            if (isDisposed) return false;
             if (requestCode == REQUEST_CODE_PHOTO && resultCode == Activity.RESULT_OK) {
                 if (mEvents == null) return true;
                 if (mActivity == null || mActivity.isFinishing()) {
                     mEvents.error("ACTIVITY_UNAVAILABLE", "Activity is null or finishing", null);
+                    return true;
+                }
+                if (data == null || data.getData() == null) {
+                    mEvents.success(null);
                     return true;
                 }
                 try {
@@ -128,7 +140,8 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
                 return true;
             }
             return false;
-        });
+        };
+        mActivityBinding.addActivityResultListener(activityResultListener);
 
         mActivity = binding.getActivity();
 
@@ -182,19 +195,19 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
     }
 
     public void pauseContinuouslyScan() {
-        if (remoteView != null) remoteView.pauseContinuouslyScan();
+        if (!isDisposed && remoteView != null) remoteView.pauseContinuouslyScan();
     }
 
     public void resumeContinuouslyScan() {
-        if (remoteView != null) remoteView.resumeContinuouslyScan();
+        if (!isDisposed && remoteView != null) remoteView.resumeContinuouslyScan();
     }
 
     public void switchLight() {
-        if (remoteView != null) remoteView.switchLight();
+        if (!isDisposed && remoteView != null) remoteView.switchLight();
     }
 
     public void pickPhoto() {
-        if (mActivity != null) {
+        if (!isDisposed && mActivity != null) {
             Intent pickIntent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
             pickIntent.setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
             mActivity.startActivityForResult(pickIntent, REQUEST_CODE_PHOTO);
@@ -202,16 +215,25 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
     }
 
     public Boolean getLightStatus() {
-        if (remoteView != null) {
+        if (!isDisposed && remoteView != null) {
             return remoteView.getLightStatus();
         }
         return false;
     }
 
     public void dispose() {
-        Log.e("ScanKitCrashDebug", "ScanKitCustomMode dispose called");
+        if (isDisposed) {
+            return;
+        }
+        isDisposed = true;
+        Log.d("ScanKitCustomMode", "ScanKitCustomMode dispose called");
 
         try {
+            if (mActivityBinding != null && activityResultListener != null) {
+                mActivityBinding.removeActivityResultListener(activityResultListener);
+                activityResultListener = null;
+                mActivityBinding = null;
+            }
             if (lifecycle != null) {
                 lifecycle.removeObserver(this);
                 lifecycle = null;
@@ -221,31 +243,49 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
                 resumeRunnable = null;
             }
             if (remoteView != null) {
+                try {
+                    remoteView.pauseContinuouslyScan();
+                } catch (Exception ignored) {
+                }
+                remoteView.setOnResultCallback(null);
+                remoteView.setOnLightVisibleCallback(null);
                 if (containerView != null) {
                     containerView.removeAllViews();
                 }
-                remoteView.onPause();     // 🔴 VERY IMPORTANT
-                remoteView.onStop();      // 🔴 MUST call onStop before onDestroy
-                remoteView.onDestroy();   // 🔴 MUST
+                if (isResumed) {
+                    remoteView.onPause();
+                    isResumed = false;
+                }
+                if (isStarted) {
+                    remoteView.onStop();
+                    isStarted = false;
+                }
+                remoteView.onDestroy();
                 remoteView = null;
                 lastDisposedTime = System.currentTimeMillis();
             }
+            containerView = null;
+            mActivity = null;
+            mEvents = null;
             mEvenChannel.setStreamHandler(null);
         } catch (Exception e) {
-            Log.e("ScanKitCrashDebug", "Error disposing RemoteView", e);
+            Log.e("ScanKitCustomMode", "Error disposing RemoteView", e);
         }
     }
 
     @Override
     public void onStateChanged(@NonNull LifecycleOwner source, @NonNull Lifecycle.Event event) {
-        if (remoteView == null) return;
+        if (isDisposed || remoteView == null) return;
 
         switch (event) {
             case ON_CREATE:
                 remoteView.onCreate(new Bundle());
                 break;
             case ON_START:
-                remoteView.onStart();
+                if (!isStarted) {
+                    remoteView.onStart();
+                    isStarted = true;
+                }
                 break;
             case ON_RESUME:
                 if (resumeRunnable != null) {
@@ -254,8 +294,9 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
                 resumeRunnable = new Runnable() {
                     @Override
                     public void run() {
-                        if (remoteView != null) {
+                        if (!isDisposed && remoteView != null && !isResumed) {
                             remoteView.onResume();
+                            isResumed = true;
                         }
                         resumeRunnable = null;
                     }
@@ -273,26 +314,32 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
                     mainHandler.removeCallbacks(resumeRunnable);
                     resumeRunnable = null;
                 }
-                remoteView.onPause();
+                if (isResumed) {
+                    remoteView.onPause();
+                    isResumed = false;
+                }
                 break;
             case ON_STOP:
-                remoteView.onStop();
+                if (isStarted) {
+                    remoteView.onStop();
+                    isStarted = false;
+                }
                 break;
             case ON_DESTROY:
-                remoteView.onDestroy();
-                remoteView = null;   // 🔴 MOST IMPORTANT LINE
-                lastDisposedTime = System.currentTimeMillis();
+                dispose();
                 break;
         }
     }
 
     @Override
     public void onVisibleChanged(boolean b) {
+        if (isDisposed) return;
         sendEvent(EVENT_LIGHT_VISIBLE, b);
     }
 
     @Override
     public void onResult(HmsScan[] result) {
+        if (isDisposed) return;
         if (result != null && result.length > 0
                 && result[0] != null
                 && !TextUtils.isEmpty(result[0].getOriginalValue())) {

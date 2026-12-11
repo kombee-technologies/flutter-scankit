@@ -50,20 +50,14 @@ public class ScanKitView implements PlatformView {
 
     @Override
     public View getView() {
-        return mode.getView();
+        return mode != null ? mode.getView() : null;
     }
 
     @Override
     public void dispose() {
-        Log.e("ScanKitCrashDebug", "dispose() called for viewId: " + viewId);
-
         if (mode != null) {
-            Log.e("ScanKitCrashDebug", "mode is NOT NULL, disposing now");
             mode.dispose();
-        } else {
-            Log.e("ScanKitCrashDebug", "mode is NULL ❌");
         }
-
         customModeList.remove(viewId);
     }
 }
