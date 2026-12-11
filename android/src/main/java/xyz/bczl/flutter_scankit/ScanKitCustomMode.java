@@ -231,45 +231,69 @@ public class ScanKitCustomMode implements LifecycleEventObserver, OnResultCallba
         try {
             if (mActivityBinding != null && activityResultListener != null) {
                 mActivityBinding.removeActivityResultListener(activityResultListener);
-                activityResultListener = null;
-                mActivityBinding = null;
             }
+        } catch (Exception e) {
+            Log.e("ScanKitCustomMode", "Error removing activity result listener", e);
+        } finally {
+            activityResultListener = null;
+            mActivityBinding = null;
+        }
+        try {
             if (lifecycle != null) {
                 lifecycle.removeObserver(this);
-                lifecycle = null;
             }
-            if (resumeRunnable != null) {
-                mainHandler.removeCallbacks(resumeRunnable);
-                resumeRunnable = null;
+        } catch (Exception e) {
+            Log.e("ScanKitCustomMode", "Error removing lifecycle observer", e);
+        } finally {
+            lifecycle = null;
+        }
+        if (resumeRunnable != null) {
+            mainHandler.removeCallbacks(resumeRunnable);
+            resumeRunnable = null;
+        }
+        RemoteView view = remoteView;
+        if (view != null) {
+            try {
+                view.pauseContinuouslyScan();
+            } catch (Exception e) {
+                Log.e("ScanKitCustomMode", "Error pausing scanner", e);
             }
-            if (remoteView != null) {
+            try {
+                if (containerView != null) containerView.removeAllViews();
+            } catch (Exception e) {
+                Log.e("ScanKitCustomMode", "Error removing scanner view", e);
+            }
+            if (isResumed) {
                 try {
-                    remoteView.pauseContinuouslyScan();
-                } catch (Exception ignored) {
+                    view.onPause();
+                } catch (Exception e) {
+                    Log.e("ScanKitCustomMode", "Error pausing RemoteView", e);
                 }
-                remoteView.setOnResultCallback(null);
-                remoteView.setOnLightVisibleCallback(null);
-                if (containerView != null) {
-                    containerView.removeAllViews();
-                }
-                if (isResumed) {
-                    remoteView.onPause();
-                    isResumed = false;
-                }
-                if (isStarted) {
-                    remoteView.onStop();
-                    isStarted = false;
-                }
-                remoteView.onDestroy();
-                remoteView = null;
-                lastDisposedTime = System.currentTimeMillis();
             }
-            containerView = null;
-            mActivity = null;
-            mEvents = null;
+            if (isStarted) {
+                try {
+                    view.onStop();
+                } catch (Exception e) {
+                    Log.e("ScanKitCustomMode", "Error stopping RemoteView", e);
+                }
+            }
+            try {
+                view.onDestroy();
+            } catch (Exception e) {
+                Log.e("ScanKitCustomMode", "Error destroying RemoteView", e);
+            }
+            lastDisposedTime = System.currentTimeMillis();
+        }
+        isResumed = false;
+        isStarted = false;
+        remoteView = null;
+        containerView = null;
+        mActivity = null;
+        mEvents = null;
+        try {
             mEvenChannel.setStreamHandler(null);
         } catch (Exception e) {
-            Log.e("ScanKitCustomMode", "Error disposing RemoteView", e);
+            Log.e("ScanKitCustomMode", "Error clearing event handler", e);
         }
     }
 
